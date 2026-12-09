@@ -1,0 +1,9 @@
+{
+  "name": "ninjago-dle-api",
+  "version": "1.0.0",
+  "description": "Zero-dependency REST API for the Ninjago character guessing game (seasons 1-10).",
+  "main": "ninjago-api.js",
+  "scripts": { "start": "node ninjago-api.js" },
+  "engines": { "node": ">=16" },
+  "license": "MIT"
+}
