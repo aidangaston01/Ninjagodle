@@ -10,6 +10,30 @@
 "use strict";
 const http   = require("http");
 const crypto = require("crypto");
+const fs     = require("fs");
+const path   = require("path");
+
+/* Static website (the HTML games) lives in ./docs — same folder GitHub Pages serves. */
+const SITE_DIR = path.join(__dirname, "docs");
+const MIME = { ".html":"text/html; charset=utf-8", ".css":"text/css; charset=utf-8", ".js":"text/javascript; charset=utf-8",
+               ".json":"application/json; charset=utf-8", ".png":"image/png", ".jpg":"image/jpeg", ".jpeg":"image/jpeg",
+               ".svg":"image/svg+xml", ".ico":"image/x-icon", ".webp":"image/webp", ".txt":"text/plain; charset=utf-8" };
+
+/* Serve a file from SITE_DIR. Returns false if there is no such file. */
+function serveStatic(res, pathname){
+  let rel;
+  try { rel = decodeURIComponent(pathname); } catch { return false; }
+  if (rel === "/" || rel === "") rel = "/index.html";
+  const file = path.normalize(path.join(SITE_DIR, rel));
+  if (!file.startsWith(SITE_DIR + path.sep)) return false;          // block ../ traversal
+  let stat;
+  try { stat = fs.statSync(file); } catch { return false; }
+  if (!stat.isFile()) return false;
+  res.writeHead(200, { "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream",
+                       "Content-Length": stat.size, "Cache-Control": "public, max-age=300" });
+  fs.createReadStream(file).pipe(res);
+  return true;
+}
 
 const PORT      = process.env.PORT      || 3000;
 const DAILY_TZ  = process.env.DAILY_TZ  || "America/Chicago";
@@ -229,14 +253,19 @@ const server = http.createServer(async (req, res) => {
   if (method === "OPTIONS") return send(res, 204, "", "text/plain");
 
   try {
-    // ---- docs page / index --------------------------------------------------
-    if (parts.length === 0) return send(res, 200, DOCS_HTML, "text/html; charset=utf-8");
-
-    if (parts[0] !== "api") return err(res, 404, "Not found. See / for API docs.");
+    // ---- website (./docs) — anything outside /api ---------------------------
+    if (parts[0] !== "api"){
+      if ((method === "GET" || method === "HEAD") && serveStatic(res, url.pathname)) return;
+      if (parts.length === 0) return send(res, 200, DOCS_HTML, "text/html; charset=utf-8"); // no site folder: show API docs
+      return err(res, 404, "Not found. See /api/docs for API docs.");
+    }
     const seg = parts.slice(1);
 
     // ---- GET /api -----------------------------------------------------------
     if (seg.length === 0) return ok(res, apiIndex());
+
+    // ---- GET /api/docs  (human-readable docs page) -------------------------
+    if (seg[0] === "docs" && method === "GET") return send(res, 200, DOCS_HTML, "text/html; charset=utf-8");
 
     // ---- GET /api/health ----------------------------------------------------
     if (seg[0] === "health" && method === "GET")
@@ -318,7 +347,7 @@ const server = http.createServer(async (req, res) => {
       return err(res, 405, `Unsupported ${method} on /${parts.join("/")}.`);
     }
 
-    return err(res, 404, "Unknown endpoint. See / for API docs.");
+    return err(res, 404, "Unknown endpoint. See /api/docs for API docs.");
   } catch (e){
     return err(res, 500, "Internal error: " + e.message);
   }
@@ -329,6 +358,7 @@ function apiIndex(){
   return {
     name: "Ninjago-dle API", version: VERSION, dailyTimezone: DAILY_TZ,
     endpoints: [
+      { method:"GET",  path:"/api/docs",               desc:"Human-readable API docs page." },
       { method:"GET",  path:"/api/health",             desc:"Liveness + version." },
       { method:"GET",  path:"/api/schema",             desc:"Column definitions, statuses, arrow meanings." },
       { method:"GET",  path:"/api/characters",         desc:"Full roster." },
@@ -388,9 +418,11 @@ curl -s -X POST localhost:${PORT}/api/games/AbC123.../guess -d '{"guess":"Morro"
  <p class="lead">Full machine-readable route list: <a href="/api">/api</a></p>
 </div></body></html>`;
 
-server.listen(PORT, () => {
-  console.log(`Ninjago-dle API v${VERSION} listening on http://localhost:${PORT}`);
-  console.log(`Docs: http://localhost:${PORT}/   ·   Routes: http://localhost:${PORT}/api   ·   Daily TZ: ${DAILY_TZ}`);
-});
+if (require.main === module){
+  server.listen(PORT, () => {
+    console.log(`Ninjago-dle v${VERSION} listening on http://localhost:${PORT}`);
+    console.log(`Website: http://localhost:${PORT}/   ·   API docs: http://localhost:${PORT}/api/docs   ·   Daily TZ: ${DAILY_TZ}`);
+  });
+}
 
 module.exports = { server, scoreGuess, findCharacter, dailyCharacter, ROSTER }; // for tests
